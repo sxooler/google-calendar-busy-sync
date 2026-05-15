@@ -43,7 +43,8 @@ This single scope covers both **read** and **future write** flows on user calend
 | Key | Meaning | Default when unset | Example |
 |-----|---------|-------------------|---------|
 | `CALSYNC_SOURCES_JSON` | JSON array of sources `{ "id", "title" }` (required for sync work) | *none* — must be set for writes | See JSON below |
-| `CALSYNC_SMOKE_SOURCE_CALENDAR_ID` | Calendar ID for `smokeListSourceCalendar` | Falls back to `SMOKE_SOURCE_CALENDAR_ID` in `Code.js` | `primary` |
+| `CALSYNC_SMOKE_SOURCE_CALENDAR_ID` | Calendar ID for `smokeListSourceCalendar` | Falls back to `SMOKE_SOURCE_CALENDAR_ID` in `Config.js` | `primary` |
+| `CALSYNC_DELETE_UNMATCHED_LEGACY` | When `true`, remove target events that match a source **title** but lack `CalSyncKey` and were not adopted this run | `false` (no automatic title-only cleanup) | `true` |
 | `CALSYNC_TARGET_CALENDAR_ID` | Work calendar that receives mirrored blocks | `primary` | `your-work-calendar@group.calendar.google.com` |
 | `CALSYNC_HORIZON_DAYS` | Rolling forward window in days (1–366, clamped) | `7` | `14` |
 | `CALSYNC_INCLUDE_ALL_DAY` | When `true`, allow **create** for all-day source events | `false` (skip all-day on create) | `true` |
@@ -73,11 +74,11 @@ This single scope covers both **read** and **future write** flows on user calend
 
 The smoke test proves the Advanced Calendar API is wired correctly using a read-only list call. Sync (`sync` / `syncAll`) uses the same Advanced service for writes on the **target** calendar (`primary` by default, or `CALSYNC_TARGET_CALENDAR_ID`); test sync on calendars you trust.
 
-1. In **Script properties**, set `CALSYNC_SMOKE_SOURCE_CALENDAR_ID` to a calendar you can read (for example `primary` or `your-calendar-id@group.calendar.google.com`). If that property is unset, open `Code.js` and set `SMOKE_SOURCE_CALENDAR_ID` instead.
+1. In **Script properties**, set `CALSYNC_SMOKE_SOURCE_CALENDAR_ID` to a calendar you can read (for example `primary` or `your-calendar-id@group.calendar.google.com`). If that property is unset, open `Config.js` and set `SMOKE_SOURCE_CALENDAR_ID` instead.
 
    Use a value relevant to your account; do **not** commit a real personal ID into version control.
 
-2. Deploy / push the change (if you edited `Code.js` or properties from the repo):
+2. Deploy / push the change (if you edited `Config.js` or properties from the repo):
 
    ```bash
    clasp push
@@ -112,12 +113,14 @@ Listing uses **`singleEvents: true`**: recurring series are expanded into concre
 
 ### Filters
 
-Filters apply to **new creates** only; matching existing mirrors are still **patched** or **deleted**.
+Filters apply to **creates** and to **existing mirrors**: when a source instance no longer passes a filter, its mirror is **removed** instead of patched. Mirrors keyed by `CalSyncKey` are still removed when the source instance leaves the window or is cancelled.
 
 - **FIL-01 (horizon):** `CALSYNC_HORIZON_DAYS=1` limits the rolling window to about one day ahead; `14` widens it. Default `7` matches the former hard-coded window.
-- **FIL-02 (all-day):** `CALSYNC_INCLUDE_ALL_DAY=true` allows mirroring all-day personal events; default `false` skips all-day on **create**.
-- **FIL-03 (weekends):** `CALSYNC_INCLUDE_WEEKENDS=true` allows Sat/Sun **creates** for timed events (script timezone). For all-day events included via FIL-02, weekend detection uses the `start.date` calendar day interpreted at **UTC midnight** (`getUTCDay`). Default `false` keeps weekday-only creates.
-- **FIL-04 (busy-only):** `CALSYNC_BUSY_ONLY=true` skips **create** when the source event has `transparency === 'transparent'` (free). If `transparency` is **omitted** on the source event, the script **still allows** creates (treated as busy for this filter). Google’s API defaults omitted transparency to opaque/busy; this avoids dropping events that omit the field.
+- **FIL-02 (all-day):** `CALSYNC_INCLUDE_ALL_DAY=true` allows mirroring all-day personal events; default `false` skips all-day events (no create; existing mirrors removed).
+- **FIL-03 (weekends):** `CALSYNC_INCLUDE_WEEKENDS=true` allows Sat/Sun events. Weekend detection uses the script timezone (`appsscript.json` `timeZone`) for both timed and all-day `start.date` values. Default `false` keeps weekday-only mirrors.
+- **FIL-04 (busy-only):** `CALSYNC_BUSY_ONLY=true` skips events when the source has `transparency === 'transparent'` (free). If `transparency` is **omitted** on the source event, the script **still allows** mirroring (treated as busy for this filter). Google’s API defaults omitted transparency to opaque/busy; this avoids dropping events that omit the field.
+
+**Legacy title-only blocks:** Unmatched target events with the same **summary** as a source `title` but no `CalSyncKey` are only deleted when `CALSYNC_DELETE_UNMATCHED_LEGACY=true`. Default `false` avoids removing manually created busy blocks on the work calendar.
 
 ## Reliability & observability
 
@@ -132,6 +135,11 @@ Filters apply to **new creates** only; matching existing mirrors are still **pat
 - After listing source and target in the rolling window, the script computes a small JSON fingerprint: **`maxUpdatedMs`** (max `updated` timestamp on source instances) and **`nonCancelledCount`** (instances where `status !== 'cancelled'`).
 - **Cold start** (no stored fingerprint): full reconcile; fingerprint is written **only after** a successful reconcile for that source.
 - When stored fingerprint equals the computed value: log contains **`skip:unchanged`**; **no** insert/patch/delete runs for that source on that pass. **Accepted risk:** the target calendar could drift while the source fingerprint stays the same (same counts/timestamps, different payloads) — run a no-op-touch on the source or clear the `CALSYNC_FP__*` property if you need a forced rewrite.
+
+### Partial reconcile (no transaction)
+
+- Inserts, patches, and deletes run sequentially. There is **no** Calendar API transaction: if a call throws mid-run, earlier writes for that source may already be applied and the fingerprint is **not** updated until the full `sync()` completes successfully.
+- The next successful run reconciles again from API state. **Accepted risk:** brief inconsistency on the target calendar until the next successful pass.
 
 ### Retries
 

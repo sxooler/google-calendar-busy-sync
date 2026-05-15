@@ -242,16 +242,14 @@ function isWeekdayForCreate_(start) {
     return false;
   }
   if (start.date && !start.dateTime) {
-    var parts = String(start.date).split('-');
-    if (parts.length !== 3) {
+    var tz = Session.getScriptTimeZone();
+    try {
+      var dt = Utilities.parseDate(start.date + ' 00:00:00', tz, 'yyyy-MM-dd HH:mm:ss');
+      var n = dt.getDay();
+      return n >= 1 && n <= 5;
+    } catch (e) {
       return false;
     }
-    var y = parseInt(parts[0], 10);
-    var m = parseInt(parts[1], 10) - 1;
-    var d = parseInt(parts[2], 10);
-    var dt = new Date(Date.UTC(y, m, d));
-    var n = dt.getUTCDay();
-    return n >= 1 && n <= 5;
   }
   return isWeekdayInstantFromStart_(start);
 }

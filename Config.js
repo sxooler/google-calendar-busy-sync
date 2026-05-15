@@ -140,6 +140,7 @@ function getMergedConfig_() {
     busyOnly: parseBoolFromProperty_(props.getProperty('CALSYNC_BUSY_ONLY')),
     mirrorDescriptionMode: parseMirrorDescriptionMode_(props.getProperty('CALSYNC_MIRROR_DESCRIPTION')),
     minRunIntervalMinutes: parseMinRunIntervalMinutes_(props.getProperty('CALSYNC_MIN_RUN_INTERVAL_MINUTES')),
+    deleteUnmatchedLegacy: parseBoolFromProperty_(props.getProperty('CALSYNC_DELETE_UNMATCHED_LEGACY')),
     verbose: parseBoolFromProperty_(props.getProperty('CALSYNC_VERBOSE'))
   };
 }

@@ -74,6 +74,17 @@ function sync(calendarId, primaryEventTitle, cfg) {
     var body = buildMirrorBody_(sourceEvent, primaryEventTitle, calendarId, cfg);
 
     if (match) {
+      if (shouldSkipCreateForFilters_(sourceEvent, cfg)) {
+        calendarApiWithRetry_(
+          'events.remove',
+          function () {
+            return Calendar.Events.remove(targetCal, match.id);
+          },
+          cfg
+        );
+        deletedCount++;
+        continue;
+      }
       calendarApiWithRetry_(
         'events.patch',
         function () {
@@ -83,6 +94,17 @@ function sync(calendarId, primaryEventTitle, cfg) {
       );
       updatedCount++;
     } else if (legacyMatch) {
+      if (shouldSkipCreateForFilters_(sourceEvent, cfg)) {
+        calendarApiWithRetry_(
+          'events.remove',
+          function () {
+            return Calendar.Events.remove(targetCal, legacyMatch.id);
+          },
+          cfg
+        );
+        deletedCount++;
+        continue;
+      }
       calendarApiWithRetry_(
         'events.patch',
         function () {
@@ -124,19 +146,23 @@ function sync(calendarId, primaryEventTitle, cfg) {
     deletedCount++;
   }
 
-  for (var lgi = 0; lgi < legacyCandidates.length; lgi++) {
-    var leg = legacyCandidates[lgi];
-    if (matchedLegacyIds[leg.id]) {
-      continue;
+  if (cfg.deleteUnmatchedLegacy) {
+    for (var lgi = 0; lgi < legacyCandidates.length; lgi++) {
+      var leg = legacyCandidates[lgi];
+      if (matchedLegacyIds[leg.id]) {
+        continue;
+      }
+      calendarApiWithRetry_(
+        'events.remove',
+        function () {
+          return Calendar.Events.remove(targetCal, leg.id);
+        },
+        cfg
+      );
+      deletedCount++;
     }
-    calendarApiWithRetry_(
-      'events.remove',
-      function () {
-        return Calendar.Events.remove(targetCal, leg.id);
-      },
-      cfg
-    );
-    deletedCount++;
+  } else if (legacyCandidates.length > 0) {
+    vlog_(cfg, 'legacy cleanup skipped (CALSYNC_DELETE_UNMATCHED_LEGACY not true)');
   }
 
   Logger.log('Target mirror events updated: ' + updatedCount);
