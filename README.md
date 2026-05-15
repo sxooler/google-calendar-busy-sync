@@ -1,168 +1,232 @@
 # Calendar Sync
 
-Google Apps Script project that mirrors personal Google Calendar(s) into a work calendar as private "busy" blocks, so personal commitments occupy time on the work calendar without sharing details.
+Google Apps Script project that mirrors personal Google Calendar(s) into a work calendar as private “busy” blocks. Personal commitments block time on the work calendar without exposing titles, descriptions, or attendees from the source calendars.
 
-This README covers enabling the **Advanced Calendar API** and how **sync** / **syncAll** mirror source calendars into the primary (work) calendar using that API.
+## How it works
+
+- **`syncAll`** — Entry point for scheduled runs. Reads source calendars from Script Properties, mirrors each into the configured **target** (work) calendar, and logs a single `[CALSYNC_SUMMARY]` line per run.
+- **`sync(calendarId, title, cfg)`** — Syncs one source calendar (used internally by `syncAll`; you can run it manually for debugging).
+- **`smokeListSourceCalendar`** — Read-only check that the Advanced Calendar API and OAuth are wired correctly.
+
+Mirrors use private extended properties (`CalSyncKey`, `CalSyncSource`) so updates stay idempotent across runs.
 
 ## Prerequisites
 
-- A Google account with read access to the source calendar you want to use for the smoke test.
-- Apps Script editor access to the project (so you can enable Advanced services and re-authorize after scope changes).
-- [`clasp`](https://github.com/google/clasp) (optional but recommended). You can also paste files directly into the Apps Script editor.
+- Google account with **read** access to each source calendar and **write** access to the target (work) calendar.
+- If personal and work calendars use **different logins**, each personal calendar must be [shared to your work account](docs/CALENDAR-SHARING.md) before sync can read it.
+- Apps Script access to create or edit the project (web editor or [`clasp`](https://github.com/google/clasp)).
+- Source and target **calendar IDs** (see [Find calendar IDs](#find-calendar-ids) below).
 
-## Enable Advanced Calendar API
+## Setup
 
-The Advanced Calendar service must be enabled in **both** the manifest (already committed in `appsscript.json`) **and** the Apps Script project UI.
+### 1. Deploy the script
 
-1. Open the Apps Script project for this script (Apps Script editor → your project).
-2. In the left sidebar, click **Services** (or **Services → Advanced Google services** in older UIs).
-3. Click **Add a service**, find **Google Calendar API**, and click **Add**.
-4. Save the project.
-5. Verify that `appsscript.json` in this repo contains the matching entry (already present):
+**With clasp (recommended for this repo)**
 
-   ```json
-   "enabledAdvancedServices": [
-     { "userSymbol": "Calendar", "version": "v3", "serviceId": "calendar" }
-   ]
-   ```
-
-If the manifest and editor disagree, the editor view is what authorizes Apps Script to bind the `Calendar` symbol at runtime — both must match.
-
-## OAuth scopes
-
-This project requests the following scope in `appsscript.json`:
-
-- `https://www.googleapis.com/auth/calendar`
-
-This single scope covers both **read** and **future write** flows on user calendars. Note: **the first run after any scope change requires re-authorization** in the Apps Script editor — you will see an OAuth consent dialog before the function runs.
-
-## Hybrid configuration
-
-`syncAll` reads **only** from Script Properties (plus code defaults). There is **no** embedded source list in code: set `CALSYNC_SOURCES_JSON` to a JSON array of `{ "id", "title" }` objects. If the property is missing, empty `[]`, invalid JSON, or non-array, `syncAll` logs `no sources configured` and performs **no** Calendar API writes.
-
-| Key | Meaning | Default when unset | Example |
-|-----|---------|-------------------|---------|
-| `CALSYNC_SOURCES_JSON` | JSON array of sources `{ "id", "title" }` (required for sync work) | *none* — must be set for writes | See JSON below |
-| `CALSYNC_SMOKE_SOURCE_CALENDAR_ID` | Calendar ID for `smokeListSourceCalendar` | Falls back to `SMOKE_SOURCE_CALENDAR_ID` in `Config.js` | `primary` |
-| `CALSYNC_DELETE_UNMATCHED_LEGACY` | When `true`, remove target events that match a source **title** but lack `CalSyncKey` and were not adopted this run | `false` (no automatic title-only cleanup) | `true` |
-| `CALSYNC_TARGET_CALENDAR_ID` | Work calendar that receives mirrored blocks | `primary` | `your-work-calendar@group.calendar.google.com` |
-| `CALSYNC_HORIZON_DAYS` | Rolling forward window in days (1–366, clamped) | `7` | `14` |
-| `CALSYNC_INCLUDE_ALL_DAY` | When `true`, allow **create** for all-day source events | `false` (skip all-day on create) | `true` |
-| `CALSYNC_INCLUDE_WEEKENDS` | When `true`, allow **create** on Sat/Sun | `false` (weekday creates only) | `true` |
-| `CALSYNC_BUSY_ONLY` | When `true`, skip **create** for `transparency === 'transparent'` | `false` | `true` |
-| `CALSYNC_MIRROR_DESCRIPTION` | What to copy into the mirrored event **description**: `none` (empty), `summary` (source title only), or `full` (source summary + description) | `full` | `none` |
-| `CALSYNC_MIN_RUN_INTERVAL_MINUTES` | Minimum minutes between **successful** `syncAll` passes **per source**; `sync(...)` and smoke are **not** throttled | `0` or unset = off | `30` |
-| `CALSYNC_VERBOSE` | When `true`, emits `[CALSYNC_VERBOSE]` lines for API-oriented context (lists, retries, sync boundaries) — not event titles or descriptions | `false` | `true` |
-
-**Example `CALSYNC_SOURCES_JSON`** (placeholder IDs — use calendars your account can read):
-
-```json
-[
-  { "id": "source-a@group.calendar.google.com", "title": "Busy (Personal A)" },
-  { "id": "source-b@group.calendar.google.com", "title": "Busy (Personal B)" }
-]
-```
-
-**Boolean properties:** only the string `true` (case-insensitive, after trim) enables the flag; any other value or unset → `false`. Applies to `CALSYNC_VERBOSE` and the other boolean keys in this table.
-
-**Setting properties**
-
-- Apps Script editor → **Project Settings** → **Script properties** → add each key/value, **Save**.
-- Or programmatically: `PropertiesService.getScriptProperties().setProperty('CALSYNC_SOURCES_JSON', '...')`.
-
-## Smoke test
-
-The smoke test proves the Advanced Calendar API is wired correctly using a read-only list call. Sync (`sync` / `syncAll`) uses the same Advanced service for writes on the **target** calendar (`primary` by default, or `CALSYNC_TARGET_CALENDAR_ID`); test sync on calendars you trust.
-
-1. In **Script properties**, set `CALSYNC_SMOKE_SOURCE_CALENDAR_ID` to a calendar you can read (for example `primary` or `your-calendar-id@group.calendar.google.com`). If that property is unset, open `Config.js` and set `SMOKE_SOURCE_CALENDAR_ID` instead.
-
-   Use a value relevant to your account; do **not** commit a real personal ID into version control.
-
-2. Deploy / push the change (if you edited `Config.js` or properties from the repo):
+1. Install clasp and log in: [clasp setup](https://github.com/google/clasp#setup).
+2. Create or open an Apps Script project bound to the Google account that owns the work calendar.
+3. Point `.clasp.json` at that project’s `scriptId` (a wrong ID pushes code into the wrong project).
+4. From the repo root:
 
    ```bash
    clasp push
    ```
 
-   (Or paste the change directly in the editor.)
+**Without clasp**
 
-3. In the Apps Script editor, select the function `smokeListSourceCalendar` from the function picker and click **Run**. Authorize the project when prompted (this is expected the first time after enabling scopes).
+Copy `*.js` and `appsscript.json` into the Apps Script editor (File → New → Project, then paste files).
 
-4. Open the editor **Execution log** (View → Logs / Executions). Look for a single line that contains both substrings:
+### 2. Enable the Advanced Calendar API
 
-   - `smokeListSourceCalendar`
-   - `eventCount=` (followed by the number of events, which may be `0` for an empty window)
+The Advanced service must be enabled in **both** `appsscript.json` (already in this repo) **and** the Apps Script UI.
 
-   Example expected log line:
+1. Open the project in the [Apps Script editor](https://script.google.com).
+2. In the left sidebar, open **Services** (or **+** → **Advanced Google services**).
+3. Click **Add a service** → **Google Calendar API** → **Add**.
+4. Save the project.
 
-   ```
-   smokeListSourceCalendar: eventCount=3 calendarId=primary timeMin=... timeMax=...
-   ```
+Confirm `appsscript.json` contains:
 
-   A `ReferenceError: Calendar is not defined` indicates the Advanced service is not enabled in the editor for this project (see the section above). Re-authorization prompts are normal after scope or manifest changes.
+```json
+"enabledAdvancedServices": [
+  { "userSymbol": "Calendar", "version": "v3", "serviceId": "calendar" }
+]
+```
+
+If the manifest and editor disagree, the **editor** setting is what binds the `Calendar` symbol at runtime — both must match.
+
+### 3. Authorize OAuth
+
+The project requests:
+
+- `https://www.googleapis.com/auth/calendar`
+
+That scope covers read and write on calendars the signed-in user can access. After any scope or manifest change, run a function once from the editor and complete the consent screen.
+
+### 4. Share personal calendars (separate accounts only)
+
+If sources live on a **personal** Google account and the script runs on **work**, complete **[Sharing calendars](docs/CALENDAR-SHARING.md)** before continuing. Skip this step when all calendars are under one account.
+
+### 5. Configure Script Properties
+
+Open **Project settings** → **Script properties** and set the keys below. There is **no** source list in code — `syncAll` only reads properties (and defaults from `getMergedConfig_()`).
+
+| Key | Meaning | Default when unset | Example |
+|-----|---------|-------------------|---------|
+| `CALSYNC_SOURCES_JSON` | JSON array of sources `{ "id", "title" }` (required for sync) | *none* — no writes until set | See example below |
+| `CALSYNC_TARGET_CALENDAR_ID` | Work calendar that receives mirrors | `primary` | `work@group.calendar.google.com` |
+| `CALSYNC_HORIZON_DAYS` | Rolling forward window (days, clamped 1–366) | `7` | `14` |
+| `CALSYNC_SMOKE_SOURCE_CALENDAR_ID` | Calendar for `smokeListSourceCalendar` | Falls back to `SMOKE_SOURCE_CALENDAR_ID` in `Config.js` | `primary` |
+| `CALSYNC_INCLUDE_ALL_DAY` | Mirror all-day source events | `false` | `true` |
+| `CALSYNC_INCLUDE_WEEKENDS` | Mirror Saturday/Sunday events | `false` | `true` |
+| `CALSYNC_BUSY_ONLY` | Skip source events with `transparency: transparent` | `false` | `true` |
+| `CALSYNC_MIRROR_DESCRIPTION` | Mirror body: `none`, `summary`, or `full` | `full` | `none` |
+| `CALSYNC_DELETE_UNMATCHED_LEGACY` | Delete target events that match source **title** but lack `CalSyncKey` | `false` | `true` |
+| `CALSYNC_MIN_RUN_INTERVAL_MINUTES` | Minimum minutes between **successful** `syncAll` runs **per source** | `0` (off) | `30` |
+| `CALSYNC_VERBOSE` | Extra `[CALSYNC_VERBOSE]` API context in logs (no titles/descriptions) | `false` | `true` |
+
+**Example `CALSYNC_SOURCES_JSON`** (use IDs your account can read):
+
+```json
+[
+  { "id": "personal@gmail.com", "title": "Busy (Personal)" },
+  { "id": "family@group.calendar.google.com", "title": "Busy (Family)" }
+]
+```
+
+**Booleans:** only the string `true` (case-insensitive, trimmed) enables a flag; anything else or unset → `false`.
+
+**Programmatic setup (optional):**
+
+```javascript
+PropertiesService.getScriptProperties().setProperty(
+  'CALSYNC_SOURCES_JSON',
+  JSON.stringify([{ id: '…', title: 'Busy (Personal)' }])
+);
+```
+
+Set `appsscript.json` → `timeZone` to your locale if weekend filtering should match your work week (weekend detection uses the script timezone).
+
+### 6. Smoke test
+
+1. Set `CALSYNC_SMOKE_SOURCE_CALENDAR_ID` (or `SMOKE_SOURCE_CALENDAR_ID` in `Config.js` for local-only testing — do not commit real IDs).
+2. `clasp push` if you changed files locally.
+3. In the editor, choose **`smokeListSourceCalendar`** → **Run** → authorize if prompted.
+4. Open **Executions** / logs. Expect a line containing `smokeListSourceCalendar` and `eventCount=` (may be `0`).
+
+`ReferenceError: Calendar is not defined` means the Advanced Calendar service is not enabled in the editor (step 2).
+
+### 7. Run sync manually (first time)
+
+1. Ensure `CALSYNC_SOURCES_JSON` and `CALSYNC_TARGET_CALENDAR_ID` are set.
+2. Run **`syncAll`** once from the editor.
+3. Confirm `[CALSYNC_SUMMARY]` in the log and check the target calendar for mirrored blocks.
+
+Use calendars you are comfortable testing with; the first successful sync creates and updates real events on the target.
+
+### 8. Schedule automatic sync (triggers)
+
+To keep mirrors up to date without running the editor by hand, add a **time-driven trigger** for `syncAll`.
+
+1. In the Apps Script editor, click **Triggers** (alarm clock icon in the left sidebar).  
+   If you do not see it: open the project overview (house icon) → **Triggers** in the left menu.
+2. Click **Add trigger** (bottom right).
+3. Configure:
+   - **Choose which function to run:** `syncAll`
+   - **Choose which deployment should run:** `Head`
+   - **Select event source:** `Time-driven`
+   - **Select type of time based trigger:** e.g. **Minutes timer** → **Every 15 minutes**, or **Hour timer** → **Every hour**
+   - **Failure notification settings:** optional email when a run fails (recommended while tuning)
+4. Click **Save**. You may need to authorize again when adding the first trigger.
+
+**Tips**
+
+- Match trigger frequency with `CALSYNC_MIN_RUN_INTERVAL_MINUTES` if you use throttling (e.g. trigger every 15 minutes with interval `15` or lower).
+- [Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas) limit how often triggers can run; very aggressive schedules may hit execution time or trigger limits.
+- To change or remove a trigger: **Triggers** → ⋮ on the row → Edit or Delete.
+- Triggers run as the user who created them; use the account that has access to all source and target calendars.
+
+There is no trigger configuration in the repo — triggers live only in the Apps Script project (UI or [Triggers API](https://developers.google.com/apps-script/api/reference/rest/v1/projects.triggers)).
+
+## Find calendar IDs
+
+In [Google Calendar](https://calendar.google.com):
+
+1. **Settings** → select the calendar → **Integrate calendar**.
+2. Copy **Calendar ID** (often an email address or `...@group.calendar.google.com`).
+
+Use `primary` for the default calendar of the signed-in account.
 
 ## Sync behavior
 
-Mirrored blocks on the **target** calendar (default **`primary`**, override with **`CALSYNC_TARGET_CALENDAR_ID`**) use the configured source **`title`** as the event **summary** (e.g. `Busy (Personal A)`). By default **`CALSYNC_MIRROR_DESCRIPTION`** is **`full`**, so the mirror **description** includes the source event summary and description (joined when both are present). Set **`none`** or **`summary`** if you want minimal detail on the work calendar.
+### What appears on the work calendar
 
-Each mirror stores **`CalSyncKey`** (the source event’s API `id`) and **`CalSyncSource`** (the source calendar id) as **private** extended properties, so each source instance maps to at most one work block and updates stay idempotent across runs. The executing account must have **write** access to the target calendar ID you configure.
+- Event **summary** on the target is the configured source **`title`** (e.g. `Busy (Personal)`).
+- **Description** on the mirror follows `CALSYNC_MIRROR_DESCRIPTION` (`full` copies source summary + description; `summary` or `none` reduce detail).
+- **Private** extended properties store the source event id and source calendar id for matching.
 
-**`smokeListSourceCalendar`** uses the same rolling window as sync (`CALSYNC_HORIZON_DAYS`, default 7 days).
+### Rolling window and recurring events
 
-Listing uses **`singleEvents: true`**: recurring series are expanded into concrete instances. Edits to a series can add, remove, or move instances; the next sync run reflects what the API returns in the rolling window.
+- Listing uses `singleEvents: true`: recurring series expand to instances inside the horizon (`CALSYNC_HORIZON_DAYS`, default 7 days).
+- Edits to a series add, remove, or move instances; the next run reflects what the API returns in that window.
 
 ### Filters
 
-Filters apply to **creates** and to **existing mirrors**: when a source instance no longer passes a filter, its mirror is **removed** instead of patched. Mirrors keyed by `CalSyncKey` are still removed when the source instance leaves the window or is cancelled.
+Filters apply to **creates** and to **existing mirrors**: if a source instance no longer passes a filter, its mirror is **removed** (not left stale).
 
-- **FIL-01 (horizon):** `CALSYNC_HORIZON_DAYS=1` limits the rolling window to about one day ahead; `14` widens it. Default `7` matches the former hard-coded window.
-- **FIL-02 (all-day):** `CALSYNC_INCLUDE_ALL_DAY=true` allows mirroring all-day personal events; default `false` skips all-day events (no create; existing mirrors removed).
-- **FIL-03 (weekends):** `CALSYNC_INCLUDE_WEEKENDS=true` allows Sat/Sun events. Weekend detection uses the script timezone (`appsscript.json` `timeZone`) for both timed and all-day `start.date` values. Default `false` keeps weekday-only mirrors.
-- **FIL-04 (busy-only):** `CALSYNC_BUSY_ONLY=true` skips events when the source has `transparency === 'transparent'` (free). If `transparency` is **omitted** on the source event, the script **still allows** mirroring (treated as busy for this filter). Google’s API defaults omitted transparency to opaque/busy; this avoids dropping events that omit the field.
+| Setting | Effect |
+|---------|--------|
+| `CALSYNC_HORIZON_DAYS` | Only instances starting within this many days ahead are considered. |
+| `CALSYNC_INCLUDE_ALL_DAY` | When `false` (default), all-day sources are not mirrored; existing all-day mirrors are removed. |
+| `CALSYNC_INCLUDE_WEEKENDS` | When `false` (default), Saturday/Sunday instances are skipped (uses script `timeZone` for timed and all-day `start.date`). |
+| `CALSYNC_BUSY_ONLY` | When `true`, skips sources with `transparency === 'transparent'`. If `transparency` is **omitted**, the event is still mirrored (treated as busy). |
 
-**Legacy title-only blocks:** Unmatched target events with the same **summary** as a source `title` but no `CalSyncKey` are only deleted when `CALSYNC_DELETE_UNMATCHED_LEGACY=true`. Default `false` avoids removing manually created busy blocks on the work calendar.
+Cancelled source instances in the window do not get new mirrors; existing mirrors for removed/cancelled instances are deleted.
 
-## Reliability & observability
+### Legacy title-only blocks
+
+Target events with the same **summary** as a source `title` but **without** `CalSyncKey` are only deleted when `CALSYNC_DELETE_UNMATCHED_LEGACY=true`. Default `false` avoids removing manually created “busy” blocks on the work calendar.
+
+## Reliability and logs
 
 ### Throttle (`CALSYNC_MIN_RUN_INTERVAL_MINUTES`)
 
-- Applies to **`syncAll` only** — standalone `sync(...)` and `smokeListSourceCalendar` are not gated.
-- Per-source last-success time is stored under **`CALSYNC_LAST_OK__` + web-safe base64(calendar id)**. Non-numeric or negative interval values are treated as **off** (same as `0`); negative inputs are clamped and logged.
-- When throttled, the execution log contains **`skip:throttle`** and **`calendarId=`** for that source, and **no** `Calendar.Events.*` calls run for that source on that pass.
+- Applies to **`syncAll` only** — `sync(...)` and `smokeListSourceCalendar` are not gated.
+- Per-source last-success time is stored under `CALSYNC_LAST_OK__` + web-safe base64(calendar id).
+- When throttled, logs contain `skip:throttle` and `calendarId=`; no Calendar API calls for that source on that pass.
 
 ### Fingerprint skip-unchanged
 
-- After listing source and target in the rolling window, the script computes a small JSON fingerprint: **`maxUpdatedMs`** (max `updated` timestamp on source instances) and **`nonCancelledCount`** (instances where `status !== 'cancelled'`).
-- **Cold start** (no stored fingerprint): full reconcile; fingerprint is written **only after** a successful reconcile for that source.
-- When stored fingerprint equals the computed value: log contains **`skip:unchanged`**; **no** insert/patch/delete runs for that source on that pass. **Accepted risk:** the target calendar could drift while the source fingerprint stays the same (same counts/timestamps, different payloads) — run a no-op-touch on the source or clear the `CALSYNC_FP__*` property if you need a forced rewrite.
+- After listing source events in the window, the script stores a fingerprint (`maxUpdatedMs`, `nonCancelledCount`).
+- If unchanged vs the previous successful run: `skip:unchanged` and no insert/patch/delete for that source.
+- **Caveat:** if the target drifts while the source fingerprint stays the same, clear the matching `CALSYNC_FP__*` property or touch a source event to force a full reconcile.
 
-### Partial reconcile (no transaction)
+### Partial reconcile
 
-- Inserts, patches, and deletes run sequentially. There is **no** Calendar API transaction: if a call throws mid-run, earlier writes for that source may already be applied and the fingerprint is **not** updated until the full `sync()` completes successfully.
-- The next successful run reconciles again from API state. **Accepted risk:** brief inconsistency on the target calendar until the next successful pass.
+- Writes are sequential with **no** transaction. A mid-run error may leave partial updates; the fingerprint updates only after `sync()` completes successfully. The next successful run reconciles from API state.
 
 ### Retries
 
-- Each wrapped Calendar call uses up to **`MAX_ATTEMPTS = 3`** with exponential backoff: base **1000 ms**, multiplier **4**, cap **8000 ms**, **±20% jitter** on the delay.
-- **Retryable** (non-exhaustive): HTTP **429**; **403** with `rateLimitExceeded` / `userRateLimitExceeded` (including the same signals in the error **message** when `reason` is missing, but not **quotaExceeded** / Calendar **usage limits** text); **500** with `backendError` or **500** with no `reason` (empty); **502/503/504**; **404** on **`events.list`** only; messages containing **Service invoked too many times: Calendar**.
-- **Not retryable** (examples): **400**, **401**, **403** `quotaExceeded`, **403** `forbiddenForNonOrganizer`, **409** `duplicate`, **412** `conditionNotMet`. **404** on writes is not treated as retryable here.
+- Calendar calls retry up to **3** times with exponential backoff (base 1s, ×4, cap 8s, ±20% jitter).
+- Retries on rate limits, many 5xx cases, and **404** on **list** only. Auth errors, quota exceeded, duplicates, and most write 404s are not retried.
 
-### Logging
+### Log lines
 
-- End of each `syncAll` run that processed configured sources emits exactly one line containing **`[CALSYNC_SUMMARY]`** with aggregate counters and status counts using tokens **`ok`**, **`err`**, **`skip:throttle`**, **`skip:unchanged`**.
-- Optional per-source breakdown lines use **`[CALSYNC_DETAIL]`**.
-- **`[CALSYNC_VERBOSE]`** lines appear only when `CALSYNC_VERBOSE=true`; they are limited to API context (calendar ids, time windows, op names, counts) — not event titles, descriptions, or attendees. **`smokeListSourceCalendar`** does not emit verbose lines.
+| Token | Meaning |
+|-------|---------|
+| `[CALSYNC_SUMMARY]` | One line per `syncAll` with aggregate `ok`, `err`, `skip:throttle`, `skip:unchanged` |
+| `[CALSYNC_DETAIL]` | Optional per-source breakdown |
+| `[CALSYNC_VERBOSE]` | Only if `CALSYNC_VERBOSE=true`; API context only (no event titles or descriptions) |
 
-## clasp
+## clasp notes
 
-If you use `clasp`:
+- Confirm `.clasp.json` `scriptId` before every `clasp push`.
+- After `appsscript.json` changes, `clasp push` and re-check Advanced services in the editor.
+- `clasp pull` helps if someone edited the project in the web UI.
 
-- Verify `.clasp.json` points at the **correct** Apps Script project (`scriptId`). A wrong `scriptId` will silently push these files into someone else's project.
-- After any manifest change, run `clasp push` from the repo root and confirm no push errors (e.g. invalid JSON).
-- `clasp pull` is useful for reconciling drift if the project was edited in the web UI.
+## Limitations
 
-## What is not covered yet
+- No built-in alerting (email, Chat, etc.) on repeated per-source failures — monitor **Executions** or trigger failure notifications.
+- No push/webhook sync; updates depend on your time-driven trigger (or manual runs).
 
-- **Alerting / notifications** on repeated per-source failures (e.g. email, Chat) remain out of scope.
-
-After changing code or Script Properties, **re-authorize** if scopes change, then **`clasp push`** (when using clasp) and run `sync` / `syncAll` from the Apps Script editor on calendars you are comfortable testing with.
+After code or property changes: re-authorize if scopes changed, `clasp push` when using clasp, then run `smokeListSourceCalendar` or `syncAll` and review execution logs.
