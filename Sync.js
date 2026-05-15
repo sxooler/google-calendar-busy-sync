@@ -6,12 +6,9 @@ function sync(calendarId, primaryEventTitle, cfg) {
       ? String(cfg.targetCalendarId).trim()
       : 'primary';
 
-  var today = new Date();
-  var enddate = new Date();
-  enddate.setDate(today.getDate() + cfg.horizonDays);
-
-  var timeMin = today.toISOString();
-  var timeMax = enddate.toISOString();
+  var window = computeSyncWindowIso_(cfg.horizonDays);
+  var timeMin = window.timeMin;
+  var timeMax = window.timeMax;
 
   var sourceEvents = listAllEventsInWindow_(calendarId, timeMin, timeMax, cfg);
   var targetEvents = listAllEventsInWindow_(targetCal, timeMin, timeMax, cfg);
@@ -74,7 +71,7 @@ function sync(calendarId, primaryEventTitle, cfg) {
       }
     }
 
-    var body = buildMirrorBody_(sourceEvent, primaryEventTitle, calendarId);
+    var body = buildMirrorBody_(sourceEvent, primaryEventTitle, calendarId, cfg);
 
     if (match) {
       calendarApiWithRetry_(

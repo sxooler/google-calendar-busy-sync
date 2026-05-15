@@ -10,12 +10,10 @@ function smokeListSourceCalendar() {
     return;
   }
 
-  var today = new Date();
-  var enddate = new Date();
-  enddate.setDate(today.getDate() + 7);
-
-  var timeMin = today.toISOString();
-  var timeMax = enddate.toISOString();
+  var cfg = getMergedConfig_();
+  var window = computeSyncWindowIso_(cfg.horizonDays);
+  var timeMin = window.timeMin;
+  var timeMax = window.timeMax;
 
   var response = calendarApiWithRetry_(
     'events.list(smoke)',
@@ -27,7 +25,7 @@ function smokeListSourceCalendar() {
         maxResults: 50
       });
     },
-    null
+    cfg
   );
 
   var items = response.items || [];

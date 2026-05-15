@@ -40,6 +40,18 @@ function parseHorizonDays_(raw) {
   return n;
 }
 
+function parseMirrorDescriptionMode_(raw) {
+  if (raw == null || String(raw).trim() === '') {
+    return 'full';
+  }
+  var mode = String(raw).trim().toLowerCase();
+  if (mode === 'none' || mode === 'summary' || mode === 'full') {
+    return mode;
+  }
+  Logger.log('CALSYNC_MIRROR_DESCRIPTION clamp: invalid -> none');
+  return 'none';
+}
+
 function parseMinRunIntervalMinutes_(raw) {
   if (raw == null || String(raw).trim() === '') {
     return 0;
@@ -126,6 +138,7 @@ function getMergedConfig_() {
     includeAllDay: parseBoolFromProperty_(props.getProperty('CALSYNC_INCLUDE_ALL_DAY')),
     includeWeekends: parseBoolFromProperty_(props.getProperty('CALSYNC_INCLUDE_WEEKENDS')),
     busyOnly: parseBoolFromProperty_(props.getProperty('CALSYNC_BUSY_ONLY')),
+    mirrorDescriptionMode: parseMirrorDescriptionMode_(props.getProperty('CALSYNC_MIRROR_DESCRIPTION')),
     minRunIntervalMinutes: parseMinRunIntervalMinutes_(props.getProperty('CALSYNC_MIN_RUN_INTERVAL_MINUTES')),
     verbose: parseBoolFromProperty_(props.getProperty('CALSYNC_VERBOSE'))
   };

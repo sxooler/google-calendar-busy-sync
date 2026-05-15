@@ -139,6 +139,37 @@ function writeFingerprintProp_(calendarId, json) {
   setScriptProp_(key, json);
 }
 
+function computeSyncWindowIso_(horizonDays) {
+  var days = horizonDays;
+  if (days == null || isNaN(days)) {
+    days = 7;
+  }
+  var today = new Date();
+  var enddate = new Date();
+  enddate.setDate(today.getDate() + days);
+  return {
+    timeMin: today.toISOString(),
+    timeMax: enddate.toISOString()
+  };
+}
+
+function buildMirrorDescription_(sourceEvent, mode) {
+  if (mode === 'summary') {
+    return sourceEvent.summary ? String(sourceEvent.summary) : '';
+  }
+  if (mode === 'full') {
+    var parts = [];
+    if (sourceEvent.summary) {
+      parts.push(String(sourceEvent.summary));
+    }
+    if (sourceEvent.description) {
+      parts.push(String(sourceEvent.description));
+    }
+    return parts.join('\n\n');
+  }
+  return '';
+}
+
 function listAllEventsInWindow_(calendarId, timeMinIso, timeMaxIso, cfg) {
   vlog_(cfg, 'list start calendarId=' + calendarId + ' timeMin=' + timeMinIso + ' timeMax=' + timeMaxIso);
   var all = [];
@@ -177,13 +208,14 @@ function getPrivateExtended_(event) {
   return ep.private;
 }
 
-function buildMirrorBody_(sourceEvent, primaryEventTitle, sourceCalendarId) {
+function buildMirrorBody_(sourceEvent, primaryEventTitle, sourceCalendarId, cfg) {
   var priv = {};
   priv[CAL_SYNC_KEY_PROP] = sourceEvent.id;
   priv[CAL_SYNC_SOURCE_PROP] = sourceCalendarId;
+  var mode = cfg && cfg.mirrorDescriptionMode ? cfg.mirrorDescriptionMode : 'full';
   return {
     summary: primaryEventTitle,
-    description: (sourceEvent.summary || '') + '\n\n' + (sourceEvent.description || ''),
+    description: buildMirrorDescription_(sourceEvent, mode),
     visibility: 'private',
     reminders: { useDefault: false, overrides: [] },
     extendedProperties: { private: priv },

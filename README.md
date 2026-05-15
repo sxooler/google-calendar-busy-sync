@@ -49,6 +49,7 @@ This single scope covers both **read** and **future write** flows on user calend
 | `CALSYNC_INCLUDE_ALL_DAY` | When `true`, allow **create** for all-day source events | `false` (skip all-day on create) | `true` |
 | `CALSYNC_INCLUDE_WEEKENDS` | When `true`, allow **create** on Sat/Sun | `false` (weekday creates only) | `true` |
 | `CALSYNC_BUSY_ONLY` | When `true`, skip **create** for `transparency === 'transparent'` | `false` | `true` |
+| `CALSYNC_MIRROR_DESCRIPTION` | What to copy into the mirrored event **description**: `none` (empty), `summary` (source title only), or `full` (source summary + description) | `full` | `none` |
 | `CALSYNC_MIN_RUN_INTERVAL_MINUTES` | Minimum minutes between **successful** `syncAll` passes **per source**; `sync(...)` and smoke are **not** throttled | `0` or unset = off | `30` |
 | `CALSYNC_VERBOSE` | When `true`, emits `[CALSYNC_VERBOSE]` lines for API-oriented context (lists, retries, sync boundaries) — not event titles or descriptions | `false` | `true` |
 
@@ -101,7 +102,11 @@ The smoke test proves the Advanced Calendar API is wired correctly using a read-
 
 ## Sync behavior
 
-Mirrored blocks on the **target** calendar (default **`primary`**, override with **`CALSYNC_TARGET_CALENDAR_ID`**) store **`CalSyncKey`** (the source event’s API `id`) and **`CalSyncSource`** (the source calendar id) as **private** extended properties, so each source instance maps to at most one work block and updates stay idempotent across runs. The executing account must have **write** access to the target calendar ID you configure.
+Mirrored blocks on the **target** calendar (default **`primary`**, override with **`CALSYNC_TARGET_CALENDAR_ID`**) use the configured source **`title`** as the event **summary** (e.g. `Busy (Personal A)`). By default **`CALSYNC_MIRROR_DESCRIPTION`** is **`full`**, so the mirror **description** includes the source event summary and description (joined when both are present). Set **`none`** or **`summary`** if you want minimal detail on the work calendar.
+
+Each mirror stores **`CalSyncKey`** (the source event’s API `id`) and **`CalSyncSource`** (the source calendar id) as **private** extended properties, so each source instance maps to at most one work block and updates stay idempotent across runs. The executing account must have **write** access to the target calendar ID you configure.
+
+**`smokeListSourceCalendar`** uses the same rolling window as sync (`CALSYNC_HORIZON_DAYS`, default 7 days).
 
 Listing uses **`singleEvents: true`**: recurring series are expanded into concrete instances. Edits to a series can add, remove, or move instances; the next sync run reflects what the API returns in the rolling window.
 
